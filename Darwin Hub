@@ -1,0 +1,526 @@
+-- Darwin Hub für Steal a Brainrot - Final Version
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
+
+-- Variablen
+local savedPosition = nil
+local autoStealActive = false
+local platformActive = false
+local platformPart = nil
+local antiKickActive = true
+local platformSpeed = 0.04
+local autoStealSpeed = 18
+local keyCorrect = false
+local rainbowConnection = nil
+
+-- Anti-Kick-System & Anti-Cheat Bypasser (Sicher - Kein Loopkill)
+local function setupAntiKick()
+    if not antiKickActive then return end
+    
+    -- Anti-AFK (Sicher)
+    task.spawn(function()
+        pcall(function()
+            local vu = game:GetService("VirtualUser")
+            player.Idled:Connect(function()
+                vu:Button2Down(Vector2.new(0,0),workspace.CurrentCamera.CFrame)
+                wait(1)
+                vu:Button2Up(Vector2.new(0,0),workspace.CurrentCamera.CFrame)
+            end)
+        end)
+    end)
+    
+    -- Kick Protection (Erweitert aber sicher)
+    task.spawn(function()
+        pcall(function()
+            if not getrawmetatable then return end
+            local mt = getrawmetatable(game)
+            if not mt then return end
+            local oldmt = mt.__namecall
+            if not setreadonly then return end
+            setreadonly(mt, false)
+            
+            mt.__namecall = newcclosure(function(self, ...)
+                local method = getnamecallmethod()
+                local args = {...}
+                
+                if method == "Kick" then
+                    return wait(9e9)
+                end
+                
+                -- Blockiert nur wichtige Anticheat Remotes
+                if method == "FireServer" or method == "InvokeServer" then
+                    local remoteName = tostring(self):lower()
+                    if remoteName:find("anticheat") or 
+                       remoteName:find("antiexploit") or
+                       remoteName:find("ban") or
+                       remoteName:find("detection") then
+                        return
+                    end
+                end
+                
+                return oldmt(self, ...)
+            end)
+            
+            setreadonly(mt, true)
+        end)
+    end)
+    
+    -- Velocity Limiter (Verhindert Speed Detection)
+    task.spawn(function()
+        RunService.Heartbeat:Connect(function()
+            pcall(function()
+                if autoStealActive or platformActive then
+                    local velocity = rootPart.AssemblyLinearVelocity
+                    if velocity.Magnitude > 100 then
+                        -- Begrenzt Velocity wenn zu schnell
+                        rootPart.AssemblyLinearVelocity = velocity.Unit * 100
+                    end
+                end
+            end)
+        end)
+    end)
+    
+    -- Character Death Protection
+    task.spawn(function()
+        player.CharacterAdded:Connect(function(char)
+            wait(1)
+            character = char
+            humanoid = char:WaitForChild("Humanoid")
+            rootPart = char:WaitForChild("HumanoidRootPart")
+            
+            if platformActive then
+                platformActive = false
+                PlatformBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            end
+            if autoStealActive then
+                autoStealActive = false
+                AutoStealBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            end
+        end)
+    end)
+end
+
+-- GUI erstellen
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "DarwinHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+-- Hauptframe
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 300, 0, 290)
+MainFrame.Position = UDim2.new(0.5, -150, 0.5, -145)
+MainFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+MainFrame.BorderSizePixel = 0
+MainFrame.Visible = false
+MainFrame.Parent = ScreenGui
+
+-- Rainbow Frame
+local RainbowFrame = Instance.new("Frame")
+RainbowFrame.Name = "RainbowFrame"
+RainbowFrame.Size = UDim2.new(1, 6, 1, 6)
+RainbowFrame.Position = UDim2.new(0, -3, 0, -3)
+RainbowFrame.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+RainbowFrame.BorderSizePixel = 0
+RainbowFrame.ZIndex = 0
+RainbowFrame.Parent = MainFrame
+
+-- Titel
+local Title = Instance.new("TextLabel")
+Title.Name = "Title"
+Title.Size = UDim2.new(1, 0, 0, 40)
+Title.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Title.BorderSizePixel = 0
+Title.Text = "Darwin Hub"
+Title.TextColor3 = Color3.fromRGB(0, 255, 0)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 24
+Title.Parent = MainFrame
+
+-- Drag Funktionalität
+local dragging = false
+local dragInput, mousePos, framePos
+
+Title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        mousePos = input.Position
+        framePos = MainFrame.Position
+        
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+Title.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - mousePos
+        MainFrame.Position = UDim2.new(framePos.X.Scale, framePos.X.Offset + delta.X, framePos.Y.Scale, framePos.Y.Offset + delta.Y)
+    end
+end)
+
+-- Platform Button
+local PlatformBtn = Instance.new("TextButton")
+PlatformBtn.Name = "PlatformBtn"
+PlatformBtn.Size = UDim2.new(0, 280, 0, 35)
+PlatformBtn.Position = UDim2.new(0, 10, 0, 50)
+PlatformBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+PlatformBtn.BorderSizePixel = 0
+PlatformBtn.Text = "Plattform Ein/Aus"
+PlatformBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+PlatformBtn.Font = Enum.Font.Gotham
+PlatformBtn.TextSize = 16
+PlatformBtn.Parent = MainFrame
+
+-- Auto Steal Button
+local AutoStealBtn = Instance.new("TextButton")
+AutoStealBtn.Name = "AutoStealBtn"
+AutoStealBtn.Size = UDim2.new(0, 280, 0, 35)
+AutoStealBtn.Position = UDim2.new(0, 10, 0, 95)
+AutoStealBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+AutoStealBtn.BorderSizePixel = 0
+AutoStealBtn.Text = "Auto Steal"
+AutoStealBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+AutoStealBtn.Font = Enum.Font.Gotham
+AutoStealBtn.TextSize = 16
+AutoStealBtn.Parent = MainFrame
+
+-- Save Position Button
+local SavePosBtn = Instance.new("TextButton")
+SavePosBtn.Name = "SavePosBtn"
+SavePosBtn.Size = UDim2.new(0, 280, 0, 35)
+SavePosBtn.Position = UDim2.new(0, 10, 0, 140)
+SavePosBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+SavePosBtn.BorderSizePixel = 0
+SavePosBtn.Text = "Position Speichern"
+SavePosBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+SavePosBtn.Font = Enum.Font.Gotham
+SavePosBtn.TextSize = 16
+SavePosBtn.Parent = MainFrame
+
+-- Key Frame
+local KeyFrame = Instance.new("Frame")
+KeyFrame.Name = "KeyFrame"
+KeyFrame.Size = UDim2.new(0, 300, 0, 200)
+KeyFrame.Position = UDim2.new(0.5, -150, 0.5, -100)
+KeyFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+KeyFrame.BorderSizePixel = 0
+KeyFrame.Visible = true
+KeyFrame.Parent = ScreenGui
+
+-- Key Rainbow Frame
+local KeyRainbowFrame = Instance.new("Frame")
+KeyRainbowFrame.Size = UDim2.new(1, 6, 1, 6)
+KeyRainbowFrame.Position = UDim2.new(0, -3, 0, -3)
+KeyRainbowFrame.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+KeyRainbowFrame.BorderSizePixel = 0
+KeyRainbowFrame.ZIndex = 0
+KeyRainbowFrame.Parent = KeyFrame
+
+-- Key Title
+local KeyTitle = Instance.new("TextLabel")
+KeyTitle.Size = UDim2.new(1, 0, 0, 40)
+KeyTitle.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+KeyTitle.BorderSizePixel = 0
+KeyTitle.Text = "Darwin Hub - Key"
+KeyTitle.TextColor3 = Color3.fromRGB(0, 255, 0)
+KeyTitle.Font = Enum.Font.GothamBold
+KeyTitle.TextSize = 20
+KeyTitle.Parent = KeyFrame
+
+-- Get Key Button
+local GetKeyBtn = Instance.new("TextButton")
+GetKeyBtn.Size = UDim2.new(0, 280, 0, 35)
+GetKeyBtn.Position = UDim2.new(0, 10, 0, 50)
+GetKeyBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+GetKeyBtn.BorderSizePixel = 0
+GetKeyBtn.Text = "Get Key"
+GetKeyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+GetKeyBtn.Font = Enum.Font.Gotham
+GetKeyBtn.TextSize = 16
+GetKeyBtn.Parent = KeyFrame
+
+-- Key Input
+local KeyInput = Instance.new("TextBox")
+KeyInput.Size = UDim2.new(0, 280, 0, 35)
+KeyInput.Position = UDim2.new(0, 10, 0, 95)
+KeyInput.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+KeyInput.BorderSizePixel = 0
+KeyInput.Text = ""
+KeyInput.PlaceholderText = "Schlüssel eingeben..."
+KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+KeyInput.Font = Enum.Font.Gotham
+KeyInput.TextSize = 16
+KeyInput.Parent = KeyFrame
+
+-- Check Key Button
+local CheckKeyBtn = Instance.new("TextButton")
+CheckKeyBtn.Size = UDim2.new(0, 280, 0, 35)
+CheckKeyBtn.Position = UDim2.new(0, 10, 0, 140)
+CheckKeyBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+CheckKeyBtn.BorderSizePixel = 0
+CheckKeyBtn.Text = "Check Key"
+CheckKeyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CheckKeyBtn.Font = Enum.Font.Gotham
+CheckKeyBtn.TextSize = 16
+CheckKeyBtn.Parent = KeyFrame
+
+-- Rainbow Effekt
+local function startRainbow()
+    local hue = 0
+    rainbowConnection = RunService.RenderStepped:Connect(function()
+        hue = (hue + 0.01) % 1
+        local color = Color3.fromHSV(hue, 1, 1)
+        RainbowFrame.BackgroundColor3 = color
+        KeyRainbowFrame.BackgroundColor3 = color
+    end)
+end
+
+-- Platform erstellen
+local function createPlatform()
+    if platformPart then
+        platformPart:Destroy()
+    end
+    
+    platformPart = Instance.new("Part")
+    platformPart.Name = "FloatingPlatform"
+    platformPart.Size = Vector3.new(6, 0.5, 6)
+    platformPart.Anchored = true
+    platformPart.CanCollide = true
+    platformPart.Material = Enum.Material.Neon
+    platformPart.BrickColor = BrickColor.new("Bright green")
+    platformPart.Position = rootPart.Position - Vector3.new(0, 3, 0)
+    platformPart.Parent = workspace
+    
+    return platformPart
+end
+
+-- Float-Funktion für Jump
+local floatConnection = nil
+local function enableJumpFloat()
+    if floatConnection then return end
+    
+    floatConnection = RunService.Heartbeat:Connect(function()
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService.JumpRequest then
+            local bodyVelocity = rootPart:FindFirstChild("FloatVelocity")
+            if not bodyVelocity then
+                bodyVelocity = Instance.new("BodyVelocity")
+                bodyVelocity.Name = "FloatVelocity"
+                bodyVelocity.MaxForce = Vector3.new(0, math.huge, 0)
+                bodyVelocity.Velocity = Vector3.new(0, 25, 0)
+                bodyVelocity.Parent = rootPart
+            end
+        else
+            local bodyVelocity = rootPart:FindFirstChild("FloatVelocity")
+            if bodyVelocity then
+                bodyVelocity:Destroy()
+            end
+        end
+    end)
+end
+
+local function disableJumpFloat()
+    if floatConnection then
+        floatConnection:Disconnect()
+        floatConnection = nil
+    end
+    local bodyVelocity = rootPart:FindFirstChild("FloatVelocity")
+    if bodyVelocity then
+        bodyVelocity:Destroy()
+    end
+end
+
+-- Platform Funktion (Langsamer & Sicherer)
+PlatformBtn.MouseButton1Click:Connect(function()
+    platformActive = not platformActive
+    
+    if platformActive then
+        PlatformBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+        local platform = createPlatform()
+        
+        enableJumpFloat()
+        
+        spawn(function()
+            while platformActive and platform and platform.Parent and rootPart and rootPart.Parent do
+                wait(0.2) -- Noch langsamere Updates
+                platform.Position = rootPart.Position - Vector3.new(0, 3.5, 0)
+                
+                -- Sehr langsame Bewegung mit BodyVelocity statt direkter CFrame
+                local bodyVel = rootPart:FindFirstChild("PlatformVelocity")
+                if not bodyVel then
+                    bodyVel = Instance.new("BodyVelocity")
+                    bodyVel.Name = "PlatformVelocity"
+                    bodyVel.MaxForce = Vector3.new(0, math.huge, 0)
+                    bodyVel.Parent = rootPart
+                end
+                bodyVel.Velocity = Vector3.new(0, platformSpeed * 30, 0)
+                
+                -- Humanoid State normalisieren
+                if humanoid then
+                    humanoid.PlatformStand = false
+                end
+            end
+            
+            -- Cleanup
+            local bodyVel = rootPart:FindFirstChild("PlatformVelocity")
+            if bodyVel then
+                bodyVel:Destroy()
+            end
+        end)
+    else
+        PlatformBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        disableJumpFloat()
+        local bodyVel = rootPart:FindFirstChild("PlatformVelocity")
+        if bodyVel then
+            bodyVel:Destroy()
+        end
+        if platformPart then
+            platformPart:Destroy()
+            platformPart = nil
+        end
+    end
+end)
+
+-- Save Position Button Funktion
+SavePosBtn.MouseButton1Click:Connect(function()
+    if rootPart and rootPart.Parent then
+        savedPosition = rootPart.Position
+        SavePosBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+        SavePosBtn.Text = "✓ Position gespeichert!"
+        AutoStealBtn.Text = "Auto Steal (Bereit)"
+        wait(2)
+        SavePosBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        SavePosBtn.Text = "Position Speichern"
+    end
+end)
+
+-- Auto Steal Funktion
+AutoStealBtn.MouseButton1Click:Connect(function()
+    if autoStealActive then
+        autoStealActive = false
+        AutoStealBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        AutoStealBtn.Text = savedPosition and "Auto Steal (Bereit)" or "Auto Steal"
+        return
+    end
+    
+    if not savedPosition then
+        AutoStealBtn.Text = "Zuerst Position speichern!"
+        AutoStealBtn.BackgroundColor3 = Color3.fromRGB(200, 0, 0)
+        wait(2)
+        AutoStealBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        AutoStealBtn.Text = "Auto Steal"
+        return
+    end
+    
+    autoStealActive = true
+    AutoStealBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+    AutoStealBtn.Text = "Stoppen..."
+    
+    spawn(function()
+        local targetPos = savedPosition
+        
+        -- Sanfte Bewegung ohne Anticheat-Trigger
+        while autoStealActive and rootPart and rootPart.Parent do
+            local currentPos = rootPart.Position
+            local distance = (currentPos - targetPos).Magnitude
+            
+            if distance < 3 then
+                autoStealActive = false
+                AutoStealBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+                AutoStealBtn.Text = "Auto Steal (Bereit)"
+                break
+            end
+            
+            -- Sehr sanfte Bewegung mit BodyVelocity statt CFrame
+            local bodyVelocity = rootPart:FindFirstChild("AutoStealVelocity")
+            if not bodyVelocity then
+                bodyVelocity = Instance.new("BodyVelocity")
+                bodyVelocity.Name = "AutoStealVelocity"
+                bodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                bodyVelocity.Parent = rootPart
+            end
+            
+            local direction = (targetPos - currentPos).Unit
+            local speed = math.min(distance * 0.9, autoStealSpeed) -- Sicherer speed
+            bodyVelocity.Velocity = direction * speed
+            
+            -- Humanoid bleibt aktiv
+            if humanoid then
+                humanoid.PlatformStand = false
+                humanoid.Sit = false
+            end
+            
+            wait(0.06) -- Langsamere Updates = Sicherer
+        end
+        
+        -- Cleanup
+        local bodyVelocity = rootPart:FindFirstChild("AutoStealVelocity")
+        if bodyVelocity then
+            bodyVelocity:Destroy()
+        end
+        
+        autoStealActive = false
+        AutoStealBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        AutoStealBtn.Text = "Auto Steal (Bereit)"
+    end)
+end)
+
+-- Get Key Button
+GetKeyBtn.MouseButton1Click:Connect(function()
+    setclipboard("darwinhub2025")
+    GetKeyBtn.Text = "Schlüssel kopiert!"
+    wait(2)
+    GetKeyBtn.Text = "Get Key"
+end)
+
+-- Check Key Button
+CheckKeyBtn.MouseButton1Click:Connect(function()
+    if KeyInput.Text == "darwinhub2025" then
+        keyCorrect = true
+        KeyFrame.Visible = false
+        MainFrame.Visible = true
+        startRainbow()
+        setupAntiKick()
+    else
+        CheckKeyBtn.Text = "Falscher Schlüssel!"
+        CheckKeyBtn.BackgroundColor3 = Color3.fromRGB(200, 0, 0)
+        wait(2)
+        CheckKeyBtn.Text = "Check Key"
+        CheckKeyBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+    end
+end)
+
+-- GUI zum Player hinzufügen
+if player and player:FindFirstChild("PlayerGui") then
+    ScreenGui.Parent = player.PlayerGui
+else
+    ScreenGui.Parent = game:GetService("CoreGui")
+end
+
+-- Rainbow für Key Screen starten
+startRainbow()
+
+-- Anti-Kick sicher aktivieren (mit Delay)
+task.wait(3)
+setupAntiKick()
+
+print("Darwin Hub geladen! Entwickelt für Steal a Brainrot")
+print("Anti-Kick wird in 3 Sekunden aktiviert...")
+print("Speichere Position manuell mit 'Position Speichern' Button!")
